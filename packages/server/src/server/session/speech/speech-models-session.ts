@@ -1,7 +1,7 @@
 import type { LocalSpeechModel } from "@getpaseo/protocol/speech/rpc-schemas";
 
 import type { SessionInboundMessage, SessionOutboundMessage } from "../../messages.js";
-import { LocalSpeechModelIdSchema } from "../../speech/providers/local/models.js";
+import { ExtendedLocalSpeechModelIdSchema } from "../../speech/providers/local/models.js";
 import type { LocalSpeechModelStatus, SpeechService } from "../../speech/speech-runtime.js";
 
 type SpeechModelsRuntime = Pick<
@@ -93,7 +93,7 @@ export class SpeechModelsSession {
 }
 
 function parseModelId(modelId: string) {
-  const parsed = LocalSpeechModelIdSchema.safeParse(modelId);
+  const parsed = ExtendedLocalSpeechModelIdSchema.safeParse(modelId);
   if (!parsed.success) {
     throw new Error(`Unknown local speech model: ${modelId}`);
   }
@@ -109,7 +109,7 @@ function toWireModel(model: LocalSpeechModelStatus): LocalSpeechModel {
     description: spec.description,
     languages: [...spec.languages],
     downloadSizeBytes: spec.downloadSizeBytes,
-    isDefault: spec.defaultFor !== undefined,
+    isDefault: "defaultFor" in spec && spec.defaultFor !== undefined,
     inUse,
     status: state.status,
     ...(state.status === "downloading"

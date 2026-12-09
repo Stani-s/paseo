@@ -212,6 +212,7 @@ import {
   SpeechModelsSession,
   type SpeechModelsSessionOptions,
 } from "./session/speech/speech-models-session.js";
+import { SpeechReadAloudSession } from "./session/speech/speech-read-aloud-session.js";
 import { WorkspaceFilesSession } from "./session/files/workspace-files-session.js";
 import { AgentConfigSession } from "./session/agent-config/agent-config-session.js";
 import { ProjectConfigSession } from "./session/project-config/project-config-session.js";
@@ -874,6 +875,7 @@ export class Session {
   private readonly providerCatalogSession: ProviderCatalogSession;
   private readonly usageSession: UsageSession;
   private readonly speechModelsSession: SpeechModelsSession;
+  private readonly speechReadAloudSession: SpeechReadAloudSession;
   private readonly workspaceFilesSession: WorkspaceFilesSession;
   private readonly agentConfigSession: AgentConfigSession;
   private readonly projectConfigSession: ProjectConfigSession;
@@ -1124,6 +1126,12 @@ export class Session {
     this.speechModelsSession = new SpeechModelsSession({
       emit: (msg) => this.emit(msg),
       runtime: speechModels,
+    });
+    this.speechReadAloudSession = new SpeechReadAloudSession({
+      sessionId: this.sessionId,
+      logger: this.sessionLogger,
+      tts,
+      emit: (msg) => this.emit(msg),
     });
     this.agentConfigSession = new AgentConfigSession({
       host: {
@@ -2688,7 +2696,8 @@ export class Session {
     return (
       this.dispatchTerminalMessage(msg) ??
       this.dispatchScheduleMessage(msg) ??
-      this.speechModelsSession.dispatch(msg)
+      this.speechModelsSession.dispatch(msg) ??
+      this.speechReadAloudSession.dispatch(msg)
     );
   }
 
@@ -3067,9 +3076,13 @@ export class Session {
 
   private dispatchVoiceAndControlMessage(msg: SessionInboundMessage): Promise<void> | undefined {
     switch (msg.type) {
+      case "audio_played":
+        if (this.speechReadAloudSession.confirmAudioPlayed(msg.id)) {
+          return undefined;
+        }
+        return this.voiceSessions.handleMessage(msg);
       case "voice_audio_chunk":
       case "abort_request":
-      case "audio_played":
       case "set_voice_mode":
       case "dictation_stream_start":
       case "dictation_stream_chunk":

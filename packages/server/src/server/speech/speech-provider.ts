@@ -64,5 +64,11 @@ export interface SpeechStreamResult {
 }
 
 export interface TextToSpeechProvider {
+  /**
+   * Upper bound for one `synthesizeSpeech` call. When set, the TTS manager
+   * packs sentences up to this size. Chatterbox uses this so one `generate()`
+   * covers a paragraph instead of a single sentence.
+   */
+  maxSegmentChars?: number;
   synthesizeSpeech(text: string): Promise<SpeechStreamResult>;
 }

@@ -354,6 +354,11 @@ export const en = {
       forkFailed: "Failed to fork chat",
       openFile: "Open file",
       copied: "Copied",
+      readAloud: "Read aloud",
+      readAloudDevice: {
+        cuda: "GPU",
+        cpu: "CPU",
+      },
     },
     attachments: {
       dismissImage: "Dismiss image",
@@ -2536,6 +2541,13 @@ export const en = {
         info: "Voice mode transcribes what you say and reads agent replies aloud.",
         enabled: "Voice mode",
         enabledHint: "Talk with your agents hands-free",
+      },
+      readAloud: {
+        title: "Read aloud",
+        controls: "Read-aloud controls",
+        controlsHint: "Show the read-aloud button on assistant turns.",
+        chatterboxDevice: "Chatterbox inference",
+        chatterboxDeviceHint: "GPU is faster when CUDA is available. CPU avoids GPU memory use.",
       },
       openai: {
         apiKey: "API key",

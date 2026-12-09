@@ -1,11 +1,21 @@
 import type { Logger } from "pino";
 
 import type { PaseoOpenAIConfig, PaseoSpeechConfig } from "../bootstrap.js";
+import type {
+  CatalogSpeechModelSpec,
+  ExtendedLocalSpeechModelId,
+} from "./providers/local/models.js";
 import type { LocalSpeechModelId } from "./providers/local/config.js";
 import {
   LocalSpeechModelLibrary,
-  type LocalSpeechModelEntry,
+  type LocalSpeechModelInstallState,
 } from "./providers/local/model-library.js";
+import {
+  CHATTERBOX_TTS_MODEL_SPEC,
+  isChatterboxTtsModelId,
+} from "./providers/chatterbox/model-catalog.js";
+import { resolveChatterboxSpeechConfig, resolveChatterboxWorkerScript } from "./providers/chatterbox/config.js";
+import { initializeChatterboxSpeech } from "./providers/chatterbox/runtime.js";
 import { initializeLocalSpeechServices } from "./providers/local/runtime.js";
 import {
   getOpenAiSpeechAvailability,
@@ -48,6 +58,7 @@ export interface SpeechReadinessSnapshot {
   realtimeVoice: SpeechReadinessState;
   dictation: SpeechReadinessState;
   voiceFeature: SpeechReadinessState;
+  readAloud: SpeechReadinessState;
 }
 
 function resolveRequestedSpeechProviders(
@@ -135,6 +146,31 @@ function buildRealtimeVoiceReadiness(params: {
     available: true,
     reasonCode: "ready",
     message: "Realtime voice is ready.",
+    retryable: false,
+    missingModelIds: [],
+  };
+}
+
+function buildReadAloudReadiness(params: {
+  providers: RequestedSpeechProviders;
+  ttsService: TextToSpeechProvider | null;
+}): SpeechReadinessState {
+  if (!params.ttsService) {
+    return {
+      enabled: true,
+      available: false,
+      reasonCode: "tts_unavailable",
+      message:
+        "Read aloud is unavailable until text-to-speech is ready. Configure it in Settings > Voice.",
+      retryable: true,
+      missingModelIds: [],
+    };
+  }
+  return {
+    enabled: true,
+    available: true,
+    reasonCode: "ready",
+    message: "Read aloud is ready.",
     retryable: false,
     missingModelIds: [],
   };
@@ -295,7 +331,9 @@ function resolveEffectiveProviderIds(params: {
   };
 }
 
-export interface LocalSpeechModelStatus extends LocalSpeechModelEntry {
+export interface LocalSpeechModelStatus {
+  spec: CatalogSpeechModelSpec;
+  state: LocalSpeechModelInstallState;
   // Selected by an enabled feature, so the runtime keeps it installed.
   inUse: boolean;
 }
@@ -324,8 +362,8 @@ export interface SpeechService {
   // Applies new provider/model settings without restarting the daemon.
   reconfigure: (config: SpeechServiceConfig) => void;
   listLocalModels: () => Promise<LocalSpeechModelStatus[]>;
-  downloadLocalModel: (modelId: LocalSpeechModelId) => void;
-  deleteLocalModel: (modelId: LocalSpeechModelId) => Promise<void>;
+  downloadLocalModel: (modelId: ExtendedLocalSpeechModelId) => void;
+  deleteLocalModel: (modelId: ExtendedLocalSpeechModelId) => Promise<void>;
   start: () => void;
   stop: () => Promise<void>;
   ready: Promise<void>;
@@ -375,6 +413,7 @@ export function createSpeechService(
   } | null = null;
   let localCleanup = () => {};
   let localVoiceTtsProvider: TextToSpeechProvider | null = null;
+  let chatterboxCleanup = () => {};
 
   let missingLocalModelIds: LocalSpeechModelId[] = [];
   let backgroundDownloadInProgress = false;
@@ -413,6 +452,10 @@ export function createSpeechService(
       backgroundDownloadInProgress,
       backgroundDownloadError,
     });
+    const readAloud = buildReadAloudReadiness({
+      providers,
+      ttsService,
+    });
     return {
       generatedAt: new Date().toISOString(),
       requiredLocalModelIds: localModelConfig?.defaultModelIds ?? [],
@@ -429,6 +472,9 @@ export function createSpeechService(
       },
       voiceFeature: {
         ...voiceFeature,
+      },
+      readAloud: {
+        ...readAloud,
       },
     };
   };
@@ -500,7 +546,14 @@ export function createSpeechService(
       logger,
     });
 
+    const nextChatterboxSpeech = initializeChatterboxSpeech({
+      env: process.env,
+      logger,
+      moduleUrl: import.meta.url,
+    });
+
     const previousLocalCleanup = localCleanup;
+    const previousChatterboxCleanup = chatterboxCleanup;
     turnDetectionService = nextOpenAiSpeech.turnDetectionService;
     sttService = nextOpenAiSpeech.sttService;
     ttsService = nextOpenAiSpeech.ttsService;
@@ -508,7 +561,22 @@ export function createSpeechService(
     localModelConfig = nextLocalSpeech.localModelConfig;
     localVoiceTtsProvider = nextLocalSpeech.localVoiceTtsProvider;
     localCleanup = nextLocalSpeech.cleanup;
+    chatterboxCleanup = nextChatterboxSpeech.cleanup;
     previousLocalCleanup();
+    previousChatterboxCleanup();
+
+    const configuredVoiceTtsModel = speechConfig?.local?.models.voiceTts;
+    const wantsChatterboxTts =
+      configuredVoiceTtsModel !== undefined && isChatterboxTtsModelId(configuredVoiceTtsModel);
+    const voiceLocalTtsActive =
+      providers.voiceTts.enabled !== false && providers.voiceTts.provider === "local";
+
+    if (nextChatterboxSpeech.ttsService && wantsChatterboxTts) {
+      ttsService = nextChatterboxSpeech.ttsService;
+      if (voiceLocalTtsActive) {
+        localVoiceTtsProvider = nextChatterboxSpeech.ttsService;
+      }
+    }
 
     await refreshMissingLocalModels();
 
@@ -682,12 +750,39 @@ export function createSpeechService(
   };
 
   const listLocalModels = async (): Promise<LocalSpeechModelStatus[]> => {
-    const inUse = new Set(localModelConfig?.defaultModelIds ?? []);
+    const inUse = new Set<string>(localModelConfig?.defaultModelIds ?? []);
+    const configuredVoiceTts = speechConfig?.local?.models.voiceTts;
+    if (
+      configuredVoiceTts !== undefined &&
+      isChatterboxTtsModelId(configuredVoiceTts) &&
+      providers.voiceTts.provider === "local"
+    ) {
+      inUse.add(configuredVoiceTts);
+    }
     const entries = await requireModelLibrary().list();
-    return entries.map(({ spec, state }) => ({ spec, state, inUse: inUse.has(spec.id) }));
+    const models: LocalSpeechModelStatus[] = entries.map(({ spec, state }) => ({
+      spec,
+      state,
+      inUse: inUse.has(spec.id),
+    }));
+    const chatterboxConfig = resolveChatterboxSpeechConfig(
+      process.env,
+      resolveChatterboxWorkerScript(import.meta.url),
+    );
+    if (chatterboxConfig) {
+      models.push({
+        spec: CHATTERBOX_TTS_MODEL_SPEC,
+        state: { status: "installed" },
+        inUse: inUse.has(CHATTERBOX_TTS_MODEL_SPEC.id),
+      });
+    }
+    return models;
   };
 
-  const downloadLocalModel = (modelId: LocalSpeechModelId): void => {
+  const downloadLocalModel = (modelId: ExtendedLocalSpeechModelId): void => {
+    if (isChatterboxTtsModelId(modelId)) {
+      return;
+    }
     void requireModelLibrary()
       .download(modelId)
       .then(() => runMonitorTick())
@@ -696,7 +791,13 @@ export function createSpeechService(
       });
   };
 
-  const deleteLocalModel = async (modelId: LocalSpeechModelId): Promise<void> => {
+  const deleteLocalModel = async (modelId: ExtendedLocalSpeechModelId): Promise<void> => {
+    if (isChatterboxTtsModelId(modelId)) {
+      if (speechConfig?.local?.models.voiceTts === modelId) {
+        throw new LocalSpeechModelInUseError(modelId as LocalSpeechModelId);
+      }
+      throw new Error("Chatterbox is managed outside Paseo (PASEO_CHATTERBOX_ROOT).");
+    }
     if (localModelConfig?.defaultModelIds.includes(modelId)) {
       throw new LocalSpeechModelInUseError(modelId);
     }
@@ -732,6 +833,7 @@ export function createSpeechService(
       monitorTimeout = null;
     }
     localCleanup();
+    chatterboxCleanup();
     await modelLibrary?.stop();
     await backgroundDownloadPromise?.catch(() => undefined);
     backgroundDownloadPromise = null;

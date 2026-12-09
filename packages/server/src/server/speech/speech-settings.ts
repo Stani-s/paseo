@@ -8,7 +8,7 @@ import {
 } from "../persisted-config.js";
 import { resolveRequestedSpeechProviders, resolveSpeechConfig } from "./speech-config-resolver.js";
 import type { SpeechService } from "./speech-runtime.js";
-import { LocalSttModelIdSchema, LocalTtsModelIdSchema } from "./providers/local/models.js";
+import { ExtendedLocalTtsModelIdSchema, LocalSttModelIdSchema } from "./providers/local/models.js";
 
 interface SpeechRead {
   features: SpeechSettings;
@@ -167,7 +167,7 @@ function mergeSite(
   next.provider ??= "local";
   const site = (kind === "stt" ? SpeechSttConfigSchema : SpeechTtsConfigSchema).parse(next);
   if (site.provider === "local" && site.model !== undefined) {
-    const schema = kind === "stt" ? LocalSttModelIdSchema : LocalTtsModelIdSchema;
+    const schema = kind === "stt" ? LocalSttModelIdSchema : ExtendedLocalTtsModelIdSchema;
     if (!schema.safeParse(site.model).success) {
       throw new Error(
         `Unknown local ${kind === "stt" ? "speech-to-text" : "voice"} model: ${site.model}`,

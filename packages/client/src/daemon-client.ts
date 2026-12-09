@@ -6166,6 +6166,24 @@ export class DaemonClient {
     if (payload.error) throw new Error(payload.error);
   }
 
+  async readAloud(text: string, requestId?: string): Promise<void> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "speech.read_aloud.request", text },
+      responseType: "speech.read_aloud.response",
+    });
+    if (payload.error) throw new Error(payload.error);
+  }
+
+  async cancelReadAloud(requestId?: string): Promise<void> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "speech.read_aloud.cancel.request" },
+      responseType: "speech.read_aloud.cancel.response",
+    });
+    if (payload.error) throw new Error(payload.error);
+  }
+
   sendBrowserAutomationExecuteResponse(response: BrowserAutomationExecuteResponse): void {
     this.sendSessionMessageStrict(response);
   }

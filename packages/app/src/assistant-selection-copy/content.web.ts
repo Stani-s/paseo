@@ -120,6 +120,26 @@ function isWebUrl(href: string): boolean {
 const markdownTurndown = createTurndown("markdown");
 const plainTurndown = createTurndown("plain");
 
+/** Plain text from an assistant-message selection suitable for TTS. */
+export function getAssistantSelectionReadAloudText(selection: Selection | null): string | null {
+  const rich = createAssistantSelectionClipboardContent(selection);
+  if (rich) {
+    const plain = rich.plainText.trim();
+    if (plain) {
+      return plain;
+    }
+  }
+  if (!selection || selection.rangeCount !== 1 || selection.isCollapsed) {
+    return null;
+  }
+  const range = selection.getRangeAt(0);
+  if (!closestAssistantMessage(range.startContainer) || !closestAssistantMessage(range.endContainer)) {
+    return null;
+  }
+  const fallback = selection.toString().trim();
+  return fallback.length > 0 ? fallback : null;
+}
+
 export function createAssistantSelectionClipboardContent(
   selection: Selection | null,
 ): MarkdownClipboardContent | null {

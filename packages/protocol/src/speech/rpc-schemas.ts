@@ -200,3 +200,56 @@ export const SpeechLocalModelsDeleteResponseSchema = z.object({
     error: z.string().nullable(),
   }),
 });
+
+const ReadAloudDeviceSchema = z.enum(["cuda", "cpu"]);
+const ReadAloudPhaseSchema = z.enum([
+  "started",
+  "loading_worker",
+  "worker_ready",
+  "synthesizing",
+  "playing",
+  "complete",
+  "cancelled",
+]);
+
+export const SpeechReadAloudRequestSchema = z.object({
+  type: z.literal("speech.read_aloud.request"),
+  requestId: z.string(),
+  text: z.string(),
+  device: ReadAloudDeviceSchema.optional(),
+});
+
+export const SpeechReadAloudCancelRequestSchema = z.object({
+  type: z.literal("speech.read_aloud.cancel.request"),
+  requestId: z.string(),
+});
+
+export const SpeechReadAloudResponseSchema = z.object({
+  type: z.literal("speech.read_aloud.response"),
+  payload: z.object({
+    requestId: z.string(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const SpeechReadAloudCancelResponseSchema = z.object({
+  type: z.literal("speech.read_aloud.cancel.response"),
+  payload: z.object({
+    requestId: z.string(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const SpeechReadAloudProgressSchema = z.object({
+  type: z.literal("speech.read_aloud.progress"),
+  payload: z.object({
+    requestId: z.string(),
+    phase: ReadAloudPhaseSchema,
+    message: z.string().optional(),
+    elapsedMs: z.number().optional(),
+    segmentIndex: z.number().optional(),
+    segmentTotal: z.number().optional(),
+    gpuAllocatedMb: z.number().optional(),
+    audioDurationSec: z.number().optional(),
+  }),
+});

@@ -144,8 +144,7 @@ export function initializeOpenAiSpeechServices(params: {
 
   const needsOpenAiStt =
     !sttService && providers.voiceStt.enabled !== false && providers.voiceStt.provider === "openai";
-  const needsOpenAiTts =
-    !ttsService && providers.voiceTts.enabled !== false && providers.voiceTts.provider === "openai";
+  const needsOpenAiTts = !ttsService && providers.voiceTts.provider === "openai";
   const needsOpenAiDictation =
     !dictationSttService &&
     providers.dictationStt.enabled !== false &&

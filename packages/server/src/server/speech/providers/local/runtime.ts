@@ -4,14 +4,15 @@ import type { PaseoSpeechConfig } from "../../../bootstrap.js";
 import type { SpeechToTextProvider, TextToSpeechProvider } from "../../speech-provider.js";
 import type { RequestedSpeechProviders } from "../../speech-types.js";
 import type { TurnDetectionProvider } from "../../turn-detection-provider.js";
+import { isChatterboxTtsModelId } from "../chatterbox/model-catalog.js";
 import {
   DEFAULT_LOCAL_STT_MODEL,
   DEFAULT_LOCAL_TTS_MODEL,
   LocalSttModelIdSchema,
-  LocalTtsModelIdSchema,
+  parseVoiceLocalTtsModel,
+  type ExtendedLocalTtsModelId,
   type LocalSpeechModelId,
   type LocalSttModelId,
-  type LocalTtsModelId,
 } from "./models.js";
 import {
   LocalSpeechWorkerClient,
@@ -23,7 +24,7 @@ import {
 interface ResolvedLocalModels {
   dictationLocalSttModel: LocalSttModelId;
   voiceLocalSttModel: LocalSttModelId;
-  voiceLocalTtsModel: LocalTtsModelId;
+  voiceLocalTtsModel: ExtendedLocalTtsModelId;
 }
 
 interface LocalSpeechAvailability {
@@ -53,7 +54,7 @@ function resolveConfiguredLocalModels(speechConfig: PaseoSpeechConfig | null): R
     voiceLocalSttModel: LocalSttModelIdSchema.parse(
       speechConfig?.local?.models.voiceStt ?? DEFAULT_LOCAL_STT_MODEL,
     ),
-    voiceLocalTtsModel: LocalTtsModelIdSchema.parse(
+    voiceLocalTtsModel: parseVoiceLocalTtsModel(
       speechConfig?.local?.models.voiceTts ?? DEFAULT_LOCAL_TTS_MODEL,
     ),
   };
@@ -87,8 +88,8 @@ function computeRequiredLocalModelIds(params: {
     ids.add(params.models.voiceLocalSttModel);
   }
   if (
-    params.providers.voiceTts.enabled !== false &&
-    params.providers.voiceTts.provider === "local"
+    params.providers.voiceTts.provider === "local" &&
+    !isChatterboxTtsModelId(params.models.voiceLocalTtsModel)
   ) {
     ids.add(params.models.voiceLocalTtsModel);
   }
@@ -161,7 +162,9 @@ export async function initializeLocalSpeechServices(params: {
           modelsDir: localConfig.modelsDir,
           voiceSttModel: localModels.voiceLocalSttModel,
           dictationSttModel: localModels.dictationLocalSttModel,
-          voiceTtsModel: localModels.voiceLocalTtsModel,
+          voiceTtsModel: isChatterboxTtsModelId(localModels.voiceLocalTtsModel)
+            ? DEFAULT_LOCAL_TTS_MODEL
+            : localModels.voiceLocalTtsModel,
           voiceTtsSpeakerId: speechConfig?.local?.models.voiceTtsSpeakerId,
           voiceTtsSpeed: speechConfig?.local?.models.voiceTtsSpeed,
         },
@@ -192,13 +195,13 @@ export async function initializeLocalSpeechServices(params: {
     }
   }
 
-  if (isLocalProviderEnabled(providers.voiceTts)) {
+  if (providers.voiceTts.provider === "local") {
     if (workerClient) {
       localVoiceTtsProvider = initializeLocalVoiceTts({ client: workerClient });
-    } else {
+    } else if (isLocalProviderEnabled(providers.voiceTts)) {
       warnLocalConfigMissing(logger, "voice TTS");
     }
-    if (localVoiceTtsProvider) {
+    if (localVoiceTtsProvider && !isChatterboxTtsModelId(localModels.voiceLocalTtsModel)) {
       ttsService = localVoiceTtsProvider;
     }
   }

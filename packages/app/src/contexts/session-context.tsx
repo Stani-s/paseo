@@ -28,6 +28,10 @@ import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AgentPermissionResponse } from "@getpaseo/protocol/agent-types";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useVoiceAudioEngineOptional, useVoiceRuntimeOptional } from "@/contexts/voice-context";
+import {
+  readAloudPlaybackShouldManage,
+  useReadAloudSessionStore,
+} from "@/stores/read-aloud-session-store";
 import type { AudioPlaybackSource } from "@/audio";
 import {
   selectAgentTimelineState,
@@ -84,8 +88,11 @@ function buildAudioPlaybackSource(chunks: BufferedAudioChunk[]): AudioPlaybackSo
 
   const format = chunks[0]?.format ?? "pcm";
   let mimeType: string;
-  if (format === "pcm") mimeType = "audio/pcm;rate=24000;bits=16";
-  else if (format === "mp3") mimeType = "audio/mpeg";
+  if (format === "pcm" || format.startsWith("pcm;")) {
+    const rateMatch = /rate=(\d+)/i.exec(format);
+    const rate = rateMatch?.[1] ?? "24000";
+    mimeType = `audio/pcm;rate=${rate};bits=16`;
+  } else if (format === "mp3") mimeType = "audio/mpeg";
   else mimeType = `audio/${format}`;
 
   const bytes = output.slice();
@@ -555,11 +562,30 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
 
     const unsubAudioOutput = client.on("audio_output", async (message) => {
       if (message.type !== "audio_output") return;
-      if (!voiceAudioEngine) {
-        return;
+
+      function logAudioPlayedError(error: unknown): void {
+        console.warn("[Session] Failed to confirm audio playback:", error);
       }
 
       const payload: AudioOutputPayload = message.payload;
+      if (!payload.isVoiceMode && readAloudPlaybackShouldManage(serverId)) {
+        const confirmChunks = async (chunkIds: string[]) => {
+          await Promise.all(
+            chunkIds.map((chunkId) => client.audioPlayed(chunkId).catch(logAudioPlayedError)),
+          );
+        };
+        await useReadAloudSessionStore
+          .getState()
+          .ingestAudioOutput(payload, confirmChunks)
+          .catch((error: unknown) => {
+            console.warn("[Session] Read-aloud audio ingest failed:", error);
+          });
+        return;
+      }
+
+      if (!voiceAudioEngine) {
+        return;
+      }
       if (payload.isVoiceMode && voiceRuntime) {
         voiceRuntime.handleAudioOutput(serverId, payload);
         return;
@@ -593,9 +619,6 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       const shouldPlay =
         !payload.isVoiceMode || (voiceRuntime?.shouldPlayVoiceAudio(serverId) ?? false);
       const audioBlob = buildAudioPlaybackSource(bufferedChunks);
-      function logAudioPlayedError(error: unknown): void {
-        console.warn("[Session] Failed to confirm audio playback:", error);
-      }
       const confirmAudioPlayed = async () => {
         await Promise.all(
           chunkIds.map((chunkId) => client.audioPlayed(chunkId).catch(logAudioPlayedError)),

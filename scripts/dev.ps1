@@ -32,6 +32,12 @@ if (-not $env:PASEO_LOCAL_MODELS_DIR) {
     New-Item -ItemType Directory -Force -Path $env:PASEO_LOCAL_MODELS_DIR | Out-Null
 }
 
+# Optional Chatterbox TTS (pc-vision-o/tools/chatterbox). First synthesis loads the model into the GPU.
+$DefaultChatterboxRoot = Join-Path $env:USERPROFILE "Documents\GitHub\pc-vision-o\tools\chatterbox"
+if (-not $env:PASEO_CHATTERBOX_ROOT -and (Test-Path $DefaultChatterboxRoot)) {
+    $env:PASEO_CHATTERBOX_ROOT = $DefaultChatterboxRoot
+}
+
 Write-Host @"
 ======================================================
   Paseo Dev (Windows)

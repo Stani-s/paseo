@@ -1802,6 +1802,26 @@ describe("DaemonConfigStore speech settings", () => {
     });
   });
 
+  test("stores the Chatterbox voice model", async () => {
+    const { paseoHome, store, applied } = createSpeechStore();
+
+    const result = await store.patch({
+      features: {
+        voiceMode: { tts: { provider: "local", model: "chatterbox-multilingual-v3" } },
+      },
+    });
+
+    expect(result.features?.voiceMode.tts).toMatchObject({
+      provider: "local",
+      model: "chatterbox-multilingual-v3",
+    });
+    expect(loadPersistedConfig(paseoHome).features?.voiceMode?.tts).toEqual({
+      provider: "local",
+      model: "chatterbox-multilingual-v3",
+    });
+    expect(applied).toHaveLength(1);
+  });
+
   test("rejects a local model id outside the catalog without persisting it", async () => {
     const { paseoHome, store, applied } = createSpeechStore();
 

@@ -7,17 +7,17 @@ import type { RequestedSpeechProviders } from "../../speech-types.js";
 import {
   DEFAULT_LOCAL_STT_MODEL,
   DEFAULT_LOCAL_TTS_MODEL,
+  ExtendedLocalTtsModelIdSchema,
   LocalSttModelIdSchema,
-  LocalTtsModelIdSchema,
+  type ExtendedLocalTtsModelId,
   type LocalSpeechModelId,
   type LocalSttModelId,
-  type LocalTtsModelId,
 } from "./models.js";
 
 export interface LocalSpeechModelConfig {
   dictationStt: LocalSttModelId;
   voiceStt: LocalSttModelId;
-  voiceTts: LocalTtsModelId;
+  voiceTts: ExtendedLocalTtsModelId;
   voiceTtsSpeakerId?: number;
   voiceTtsSpeed?: number;
 }
@@ -33,7 +33,7 @@ export interface ResolvedLocalSpeechConfig {
   sttLanguages: LocalSpeechSttLanguageConfig;
 }
 
-export type { LocalSpeechModelId, LocalSttModelId, LocalTtsModelId };
+export type { ExtendedLocalTtsModelId, LocalSpeechModelId, LocalSttModelId };
 
 const DEFAULT_LOCAL_MODELS_SUBDIR = path.join("models", "local-speech");
 const DEFAULT_STT_LANGUAGE = "en";
@@ -59,7 +59,7 @@ const LocalSpeechResolutionSchema = z.object({
   modelsDir: z.string().trim().min(1),
   dictationLocalSttModel: LocalSttModelIdSchema.default(DEFAULT_LOCAL_STT_MODEL),
   voiceLocalSttModel: LocalSttModelIdSchema.default(DEFAULT_LOCAL_STT_MODEL),
-  voiceLocalTtsModel: LocalTtsModelIdSchema.default(DEFAULT_LOCAL_TTS_MODEL),
+  voiceLocalTtsModel: ExtendedLocalTtsModelIdSchema.default(DEFAULT_LOCAL_TTS_MODEL),
   dictationLanguage: LanguageSchema,
   voiceLanguage: LanguageSchema,
   voiceLocalTtsSpeakerId: OptionalIntegerSchema,
@@ -77,6 +77,17 @@ function persistedLocalFeatureModel(
   return site?.provider === "local" ? site.model : undefined;
 }
 
+/** Voice TTS model is configured even when voice mode is off — read-aloud still uses it. */
+function persistedVoiceTtsModel(
+  provider: RequestedSpeechProviders["voiceTts"]["provider"],
+  site: { provider: string; model?: string } | undefined,
+): string | undefined {
+  if (provider !== "local") {
+    return undefined;
+  }
+  return site?.provider === "local" ? site.model : undefined;
+}
+
 function shouldIncludeLocalProviderConfig(params: {
   providers: RequestedSpeechProviders;
   env: NodeJS.ProcessEnv;
@@ -87,8 +98,7 @@ function shouldIncludeLocalProviderConfig(params: {
       params.providers.dictationStt.provider === "local") ||
     (params.providers.voiceStt.enabled !== false &&
       params.providers.voiceStt.provider === "local") ||
-    (params.providers.voiceTts.enabled !== false &&
-      params.providers.voiceTts.provider === "local") ||
+    params.providers.voiceTts.provider === "local" ||
     // Turn detection is always local, so an enabled local turn detector
     // needs the local provider config even when no speech site uses it.
     (params.providers.voiceTurnDetection.enabled !== false &&
@@ -178,9 +188,8 @@ function buildLocalSpeechResolutionInput(params: {
     ]),
     voiceLocalTtsModel: firstDefinedValue<string>([
       env.PASEO_VOICE_LOCAL_TTS_MODEL,
-      persistedLocalFeatureModel(
+      persistedVoiceTtsModel(
         providers.voiceTts.provider,
-        providers.voiceTts.enabled,
         persisted.features?.voiceMode?.tts,
       ),
       DEFAULT_LOCAL_TTS_MODEL,

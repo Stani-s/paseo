@@ -46,6 +46,7 @@ export type AssistantTurnForkHandler = (input: {
 export type InFlightTurnForkHandler = (target: AssistantForkTarget) => Promise<void> | void;
 
 export const TurnFooter = memo(function TurnFooter({
+  serverId,
   isRunning,
   inFlightTurnStartedAt,
   host,
@@ -54,6 +55,7 @@ export const TurnFooter = memo(function TurnFooter({
   onForkAssistantTurn,
   onForkInFlightTurn,
 }: {
+  serverId: string;
   isRunning: boolean;
   inFlightTurnStartedAt: Date | null;
   host: TurnFooterHost | null;
@@ -77,6 +79,7 @@ export const TurnFooter = memo(function TurnFooter({
   }
   return (
     <CompletedTurnFooterRow
+      serverId={serverId}
       strategy={strategy}
       items={host.items}
       timing={host.timing}
@@ -88,6 +91,7 @@ export const TurnFooter = memo(function TurnFooter({
 });
 
 export const CompletedTurnFooterRow = memo(function CompletedTurnFooterRow({
+  serverId,
   strategy,
   items,
   timing,
@@ -95,6 +99,7 @@ export const CompletedTurnFooterRow = memo(function CompletedTurnFooterRow({
   supportsTimelineCursor,
   onForkAssistantTurn,
 }: {
+  serverId: string;
   strategy: TurnContentStrategy;
   items: StreamItem[];
   timing?: TurnTiming;
@@ -105,6 +110,7 @@ export const CompletedTurnFooterRow = memo(function CompletedTurnFooterRow({
   return (
     <TurnFooterRow>
       <CompletedTurnFooter
+        serverId={serverId}
         strategy={strategy}
         items={items}
         timing={timing}
@@ -161,6 +167,7 @@ function RunningTurnFooter({
 }
 
 function CompletedTurnFooter({
+  serverId,
   strategy,
   items,
   timing,
@@ -168,6 +175,7 @@ function CompletedTurnFooter({
   supportsTimelineCursor,
   onForkAssistantTurn,
 }: {
+  serverId: string;
   strategy: TurnContentStrategy;
   items: StreamItem[];
   timing?: TurnTiming;
@@ -201,6 +209,7 @@ function CompletedTurnFooter({
   return (
     <View style={stylesheet.turnFooterSlot}>
       <AssistantTurnFooter
+        serverId={serverId}
         getContent={items[startIndex]?.kind === "assistant_message" ? getContent : undefined}
         completedAt={timing?.completedAt}
         durationMs={timing?.durationMs}

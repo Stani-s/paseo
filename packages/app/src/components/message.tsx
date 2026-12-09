@@ -3,6 +3,7 @@ import { MessagePreview, MessageSender } from "@/components/user-message";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { getAgentAttachmentPillContent } from "@/attachments/attachment-pill-content";
 import { AssistantForkMenu, type AssistantForkTarget } from "@/components/assistant-fork-menu";
+import { TurnReadAloudButton } from "@/components/turn-read-aloud-button";
 import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
 import {
   AttachmentFrame,
@@ -552,6 +553,7 @@ export const UserMessage = memo(function UserMessage({
 });
 
 interface AssistantTurnFooterProps {
+  serverId?: string;
   getContent?: () => string;
   completedAt?: Date;
   durationMs?: number | null;
@@ -609,6 +611,7 @@ const TIMESTAMP_REVEAL_MS = 3000;
  * A turn without a visible start shows its end timestamp directly.
  */
 export const AssistantTurnFooter = memo(function AssistantTurnFooter({
+  serverId,
   getContent,
   completedAt,
   durationMs,
@@ -667,6 +670,9 @@ export const AssistantTurnFooter = memo(function AssistantTurnFooter({
     <View style={assistantTurnFooterStylesheet.container}>
       {getContent || canFork ? (
         <View style={assistantTurnFooterStylesheet.actions}>
+          {getContent && serverId ? (
+            <TurnReadAloudButton serverId={serverId} getContent={getContent} />
+          ) : null}
           {getContent ? (
             <TurnCopyButton
               getContent={getContent}

@@ -95,6 +95,11 @@ import {
   SpeechLocalModelsDownloadResponseSchema,
   SpeechLocalModelsListRequestSchema,
   SpeechLocalModelsListResponseSchema,
+  SpeechReadAloudCancelRequestSchema,
+  SpeechReadAloudCancelResponseSchema,
+  SpeechReadAloudProgressSchema,
+  SpeechReadAloudRequestSchema,
+  SpeechReadAloudResponseSchema,
   SpeechSettingsPatchSchema,
   SpeechSettingsSchema,
 } from "./speech/rpc-schemas.js";
@@ -3732,6 +3737,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   SpeechLocalModelsListRequestSchema,
   SpeechLocalModelsDownloadRequestSchema,
   SpeechLocalModelsDeleteRequestSchema,
+  SpeechReadAloudRequestSchema,
+  SpeechReadAloudCancelRequestSchema,
   ScheduleInspectRequestSchema,
   ScheduleLogsRequestSchema,
   SchedulePauseRequestSchema,
@@ -3861,6 +3868,8 @@ export const ServerCapabilityStateSchema = z.object({
 export const ServerVoiceCapabilitiesSchema = z.object({
   dictation: ServerCapabilityStateSchema,
   voice: ServerCapabilityStateSchema,
+  // COMPAT(readAloud): added in fork integration, remove optional parsing after upstream adopts.
+  readAloud: ServerCapabilityStateSchema.optional(),
 });
 
 export const ServerCapabilitiesSchema = z
@@ -7653,6 +7662,9 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   SpeechLocalModelsListResponseSchema,
   SpeechLocalModelsDownloadResponseSchema,
   SpeechLocalModelsDeleteResponseSchema,
+  SpeechReadAloudResponseSchema,
+  SpeechReadAloudCancelResponseSchema,
+  SpeechReadAloudProgressSchema,
   ScheduleInspectResponseSchema,
   ScheduleLogsResponseSchema,
   SchedulePauseResponseSchema,

@@ -30,6 +30,10 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-api-context";
+import {
+  useReadAloudPreferencesStore,
+  type ChatterboxInferenceDevice,
+} from "@/stores/read-aloud-preferences-store";
 import { ICON_SIZE } from "@/styles/theme";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import type { LocalSpeechModels } from "./use-local-speech-models";
@@ -148,6 +152,7 @@ export function SpeechProviderSheet({
             </SettingsCard>
           ) : null}
           <LocalModelList state={state} model={model} localModels={localModels} />
+          {state.kind === "tts" ? <ChatterboxDeviceRow state={state} localModels={localModels} /> : null}
         </>
       ) : (
         <OpenAiFields state={state} model={model} />
@@ -276,6 +281,52 @@ function OpenAiFields({ state, model }: FormProps) {
           disabled={state.fields.voice.readOnly}
         />
       )}
+    </SettingsCard>
+  );
+}
+
+const CHATTERBOX_TTS_MODEL_ID = "chatterbox-multilingual-v3";
+
+function ChatterboxDeviceRow({
+  state,
+  localModels,
+}: {
+  state: SpeechProviderFormState;
+  localModels: LocalSpeechModels;
+}) {
+  const { t } = useTranslation();
+  const chatterboxDevice = useReadAloudPreferencesStore((store) => store.chatterboxDevice);
+  const setChatterboxDevice = useReadAloudPreferencesStore((store) => store.setChatterboxDevice);
+  const selectedId =
+    state.localModel ??
+    resolveLocalModel({ kind: state.kind, model: state.savedLocalModel, localModels: localModels.models })
+      ?.id;
+  const deviceOptions = useMemo(
+    () =>
+      (["cuda", "cpu"] as const).map((value) => ({
+        value,
+        label: t(`message.actions.readAloudDevice.${value}`),
+      })),
+    [t],
+  );
+
+  if (selectedId !== CHATTERBOX_TTS_MODEL_ID) {
+    return null;
+  }
+
+  return (
+    <SettingsCard testID="voice-chatterbox-device">
+      <SettingsRow
+        label={t("settings.voice.readAloud.chatterboxDevice")}
+        hint={t("settings.voice.readAloud.chatterboxDeviceHint")}
+      >
+        <SegmentedControl<ChatterboxInferenceDevice>
+          options={deviceOptions}
+          value={chatterboxDevice}
+          onValueChange={setChatterboxDevice}
+          testID="voice-chatterbox-device-picker"
+        />
+      </SettingsRow>
     </SettingsCard>
   );
 }

@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from "uuid";
 import type { TextToSpeechProvider } from "../speech/speech-provider.js";
 import { toResolver, type Resolvable } from "../speech/provider-resolver.js";
 import type { SessionOutboundMessage } from "../messages.js";
+import type { ReadAloudProgressDetail, ReadAloudProgressPhase } from "../session/speech/read-aloud-progress.js";
 
 interface PendingPlayback {
   resolve: () => void;
@@ -103,22 +104,44 @@ function splitOversizedFragment(fragment: string, maxChars: number): string[] {
   return parts;
 }
 
-function splitTextForTts(text: string): TtsSegment[] {
+function splitTextForTts(text: string, maxChars = MAX_TTS_SEGMENT_CHARS): TtsSegment[] {
   const normalized = text.trim().replace(/\s+/g, " ");
   if (!normalized) {
     throw new Error("Cannot synthesize empty text");
   }
 
   const sentences = normalized.split(/(?<=[.!?])\s+/);
-  const parts: TtsSegment[] = [];
-  let segmentIndex = 0;
-
+  const fragments: string[] = [];
   for (const sentence of sentences) {
-    const fragments = splitOversizedFragment(sentence, MAX_TTS_SEGMENT_CHARS);
-    for (const fragment of fragments) {
-      parts.push({ index: segmentIndex, text: fragment });
-      segmentIndex += 1;
+    fragments.push(...splitOversizedFragment(sentence, maxChars));
+  }
+
+  const packed = maxChars > MAX_TTS_SEGMENT_CHARS ? packFragments(fragments, maxChars) : fragments;
+  return packed.map((part, index) => ({ index, text: part }));
+}
+
+function packFragments(fragments: string[], maxChars: number): string[] {
+  const parts: string[] = [];
+  let current = "";
+
+  for (const fragment of fragments) {
+    if (!current) {
+      current = fragment;
+      continue;
     }
+
+    const candidate = `${current} ${fragment}`;
+    if (candidate.length <= maxChars) {
+      current = candidate;
+      continue;
+    }
+
+    parts.push(current);
+    current = fragment;
+  }
+
+  if (current) {
+    parts.push(current);
   }
 
   return parts;
@@ -152,6 +175,9 @@ export class TTSManager {
     emitMessage: (msg: SessionOutboundMessage) => void,
     abortSignal: AbortSignal,
     isVoiceMode: boolean,
+    hooks?: {
+      onProgress?: (detail: ReadAloudProgressDetail & { phase: ReadAloudProgressPhase }) => void;
+    },
   ): Promise<void> {
     const ttsStartMs = Date.now();
     this.logger.info(
@@ -163,7 +189,8 @@ export class TTSManager {
       "TTS input text",
     );
 
-    const segments = splitTextForTts(text);
+    const tts = this.resolveTts();
+    const segments = splitTextForTts(text, tts?.maxSegmentChars ?? MAX_TTS_SEGMENT_CHARS);
     this.logger.info(
       {
         segmentCount: segments.length,
@@ -175,6 +202,14 @@ export class TTSManager {
       },
       `TTS split into ${segments.length} segment(s)`,
     );
+
+    const reportProgress = hooks?.onProgress;
+    reportProgress?.({
+      phase: "synthesizing",
+      message: `Split into ${segments.length} segment(s). Starting synthesis…`,
+      segmentIndex: 0,
+      segmentTotal: segments.length,
+    });
 
     const inflight = new Map<number, Promise<PreparedSegmentResult>>();
     let nextSegmentToSchedule = 0;
@@ -195,6 +230,13 @@ export class TTSManager {
           this.logger.debug("Aborted before emitting segmented audio");
           return;
         }
+
+        reportProgress?.({
+          phase: "synthesizing",
+          message: `Synthesizing segment ${segment.index + 1} of ${segments.length}…`,
+          segmentIndex: segment.index,
+          segmentTotal: segments.length,
+        });
 
         const synthWaitStart = Date.now();
         const result = await inflight.get(segment.index)!;
@@ -219,6 +261,13 @@ export class TTSManager {
           },
           `TTS segment ${segment.index} synthesis ready (waited ${synthWaitMs}ms, total ${Date.now() - ttsStartMs}ms)`,
         );
+
+        reportProgress?.({
+          phase: "playing",
+          message: `Playing segment ${segment.index + 1} of ${segments.length}…`,
+          segmentIndex: segment.index,
+          segmentTotal: segments.length,
+        });
 
         const emitStart = Date.now();
         await this.emitPreparedSegment({
@@ -393,7 +442,14 @@ export class TTSManager {
         buffers.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
       }
 
-      if (!abortSignal.aborted && buffers.length > 0) {
+      if (abortSignal.aborted) {
+        pendingPlayback.streamEnded = true;
+        if (pendingPlayback.pendingChunks === 0) {
+          this.pendingPlaybacks.delete(audioId);
+          this.rememberClosedAudioId(audioId);
+          playbackResolve();
+        }
+      } else if (buffers.length > 0) {
         const fullBuffer = Buffer.concat(buffers);
         const chunkId = `${audioId}:0`;
         pendingPlayback.pendingChunks = 1;
@@ -410,11 +466,17 @@ export class TTSManager {
             isVoiceMode,
           },
         });
+
+        pendingPlayback.streamEnded = true;
+      } else {
+        throw new Error("TTS produced empty audio");
       }
 
-      pendingPlayback.streamEnded = true;
-
-      if (pendingPlayback.pendingChunks === 0) {
+      if (
+        !abortSignal.aborted &&
+        pendingPlayback.streamEnded &&
+        pendingPlayback.pendingChunks === 0
+      ) {
         this.pendingPlaybacks.delete(audioId);
         this.rememberClosedAudioId(audioId);
         playbackResolve();
@@ -447,7 +509,7 @@ export class TTSManager {
    * Called when client confirms audio playback completed
    * Resolves the corresponding promise
    */
-  public confirmAudioPlayed(chunkId: string): void {
+  public confirmAudioPlayed(chunkId: string): boolean {
     const [audioId] = chunkId.includes(":") ? chunkId.split(":") : [chunkId];
     const pending = this.pendingPlaybacks.get(audioId);
 
@@ -457,10 +519,10 @@ export class TTSManager {
       const expiresAt = this.recentlyClosedAudioIds.get(audioId);
       if (expiresAt && expiresAt > now) {
         this.logger.debug({ chunkId }, "Ignoring late confirmation for recently closed audio ID");
-        return;
+        return false;
       }
       this.logger.warn({ chunkId }, "Received confirmation for unknown audio ID");
-      return;
+      return false;
     }
 
     pending.pendingChunks = Math.max(0, pending.pendingChunks - 1);
@@ -470,6 +532,7 @@ export class TTSManager {
       this.pendingPlaybacks.delete(audioId);
       this.rememberClosedAudioId(audioId);
     }
+    return true;
   }
 
   /**

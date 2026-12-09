@@ -431,6 +431,13 @@ function buildServerCapabilities(params: {
           readiness,
         }),
       }),
+      readAloud: toServerCapabilityState({
+        state: readiness.readAloud,
+        reason: resolveCapabilityReason({
+          state: readiness.readAloud,
+          readiness,
+        }),
+      }),
     },
   };
 }
