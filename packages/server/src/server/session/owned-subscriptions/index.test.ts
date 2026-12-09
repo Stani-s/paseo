@@ -15,6 +15,48 @@ function retainedPromiseBytes(cycles: number): number {
   return Number(output);
 }
 
+test("read-aloud audio is delivered to the modern client that requested it", async () => {
+  const sent: string[] = [];
+  const delivery = new SessionDelivery((_source, message) => {
+    sent.push(message.type);
+  });
+  const source = {};
+  delivery.attach(source, true);
+  await delivery.request(
+    source,
+    { type: "speech.read_aloud.request", requestId: "read-1", text: "Hello" },
+    async () => {
+      expect(
+        delivery.reply({
+          type: "audio_output",
+          payload: {
+            audio: "AAA=",
+            format: "pcm;rate=24000",
+            id: "utt:0",
+            isVoiceMode: false,
+            requestId: "read-1",
+            isLastChunk: true,
+          },
+        }),
+      ).toBe(true);
+      expect(
+        delivery.reply({
+          type: "audio_output",
+          payload: {
+            audio: "AAA=",
+            format: "pcm;rate=24000",
+            id: "voice:0",
+            isVoiceMode: true,
+            isLastChunk: true,
+          },
+        }),
+      ).toBe(false);
+    },
+  );
+  expect(sent).toEqual(["audio_output"]);
+  await delivery.close();
+});
+
 test("closed deliveries do not increase memory used by unrelated promises", () => {
   const control = retainedPromiseBytes(0);
   const afterChurn = retainedPromiseBytes(40);

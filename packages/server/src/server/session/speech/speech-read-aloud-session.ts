@@ -126,7 +126,16 @@ export class SpeechReadAloudSession {
 
       await this.ttsManager.generateAndWaitForPlayback(
         text,
-        (message) => this.emit(message),
+        (message) => {
+          if (message.type === "audio_output") {
+            this.emit({
+              type: "audio_output",
+              payload: { ...message.payload, requestId },
+            });
+            return;
+          }
+          this.emit(message);
+        },
         abort.signal,
         false,
         {

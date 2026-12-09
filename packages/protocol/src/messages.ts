@@ -3787,6 +3787,8 @@ export const AudioOutputMessageSchema = z.object({
     format: z.string(),
     id: z.string(),
     isVoiceMode: z.boolean(), // Mode when audio was generated (for drift protection)
+    // Ties read-aloud audio to the request so a modern client is allowed to receive it.
+    requestId: z.string().optional(),
     groupId: z.string().optional(), // Logical utterance id
     chunkIndex: z.number().int().nonnegative().optional(),
     isLastChunk: z.boolean().optional(),

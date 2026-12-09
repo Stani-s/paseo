@@ -34,6 +34,7 @@ const exceptions = {
   "usage.list_reports.update": ["usage.list_reports.request"],
   "daemon.update.progress": ["daemon.update.request"],
   "speech.read_aloud.progress": ["speech.read_aloud.request"],
+  audio_output: ["speech.read_aloud.request"],
   // Transcription belongs to the explicitly retained voice operation, not a request ID.
   transcription_result: [],
   // This legacy requestId is a producer marker; checkout updates require event demand.

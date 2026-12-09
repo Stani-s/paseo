@@ -64,6 +64,7 @@ describe("SpeechReadAloudSession", () => {
     const audio = emitted.find((message) => message.type === "audio_output");
     expect(audio?.type).toBe("audio_output");
     if (audio?.type === "audio_output") {
+      expect(audio.payload.requestId).toBe("req-2");
       session.confirmAudioPlayed(audio.payload.id);
     }
 
