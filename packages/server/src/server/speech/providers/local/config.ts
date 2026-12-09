@@ -89,10 +89,10 @@ function shouldIncludeLocalProviderConfig(params: {
       params.providers.voiceStt.provider === "local") ||
     (params.providers.voiceTts.enabled !== false &&
       params.providers.voiceTts.provider === "local") ||
-    // Read aloud uses the same local TTS site; the key may be absent from providers
-    // captured before the feature existed.
-    (params.providers.readAloudTts?.enabled !== false &&
-      params.providers.readAloudTts?.provider === "local");
+    // Turn detection is always local, so an enabled local turn detector
+    // needs the local provider config even when no speech site uses it.
+    (params.providers.voiceTurnDetection.enabled !== false &&
+      params.providers.voiceTurnDetection.provider === "local");
 
   return (
     localRequestedByFeature ||

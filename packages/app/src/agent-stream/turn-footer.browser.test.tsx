@@ -49,7 +49,6 @@ function renderCompletedFooter(timing: TurnTiming): void {
         timing={timing}
         startIndex={0}
         supportsTimelineCursor={false}
-        itemId="reply"
       />,
     ),
   );
