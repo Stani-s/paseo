@@ -55,10 +55,31 @@ def load_model():
     return model, sample_rate
 
 
-def synthesize(model, text: str):
+def _env_float(name: str, default: float) -> float:
+    raw = os.environ.get(name)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
+# Slower / more deliberate defaults than stock Chatterbox (0.5 / 0.5 / 0.8).
+DEFAULT_EXAGGERATION = _env_float("PASEO_CHATTERBOX_EXAGGERATION", 0.35)
+DEFAULT_CFG_WEIGHT = _env_float("PASEO_CHATTERBOX_CFG_WEIGHT", 0.7)
+DEFAULT_TEMPERATURE = _env_float("PASEO_CHATTERBOX_TEMPERATURE", 0.55)
+
+
+def synthesize(model, text: str, *, exaggeration: float, cfg_weight: float, temperature: float):
     import torch
 
-    audio = model.generate(text)
+    audio = model.generate(
+        text,
+        exaggeration=exaggeration,
+        cfg_weight=cfg_weight,
+        temperature=temperature,
+    )
     if isinstance(audio, torch.Tensor):
         samples = audio.detach().cpu().numpy().astype("float32").reshape(-1)
     else:
@@ -115,7 +136,29 @@ def main() -> int:
             continue
 
         try:
-            pcm16 = synthesize(model, text)
+            def _message_float(key: str, default: float) -> float:
+                value = message.get(key, default)
+                try:
+                    return float(value)
+                except (TypeError, ValueError):
+                    return default
+
+            exaggeration = _message_float("exaggeration", DEFAULT_EXAGGERATION)
+            cfg_weight = _message_float("cfg_weight", DEFAULT_CFG_WEIGHT)
+            temperature = _message_float("temperature", DEFAULT_TEMPERATURE)
+            sys.stderr.write(
+                "[chatterbox-worker] "
+                f"generate exaggeration={exaggeration} cfg_weight={cfg_weight} "
+                f"temperature={temperature}\n"
+            )
+            sys.stderr.flush()
+            pcm16 = synthesize(
+                model,
+                text,
+                exaggeration=exaggeration,
+                cfg_weight=cfg_weight,
+                temperature=temperature,
+            )
             emit(
                 {
                     "type": "synthesize.result",

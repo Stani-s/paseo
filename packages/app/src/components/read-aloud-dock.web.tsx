@@ -1,5 +1,9 @@
 import { useSessionStore } from "@/stores/session-store";
-import { useReadAloudSessionStore } from "@/stores/read-aloud-session-store";
+import {
+  readAloudElapsedBeforeActiveSegment,
+  useReadAloudSessionStore,
+} from "@/stores/read-aloud-session-store";
+import { useReadAloudPreferencesStore } from "@/stores/read-aloud-preferences-store";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import type {
   GestureResponderEvent,
@@ -7,7 +11,7 @@ import type {
   PointerEvent as RNPointerEvent,
 } from "react-native";
 import { Text, View } from "react-native";
-import { Pause, Play, RotateCcw, SkipBack, SkipForward, X } from "lucide-react-native";
+import { Pause, Play, RotateCcw, SkipBack, SkipForward, Volume2, X } from "lucide-react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { Button } from "@/components/ui/button";
 import { foregroundIconColorMapping, mutedIconColorMapping } from "@/components/ui/icon-color";
@@ -22,6 +26,7 @@ const ThemedSkipForward = withUnistyles(SkipForward);
 const ThemedRotateCcw = withUnistyles(RotateCcw);
 const ThemedPause = withUnistyles(Pause);
 const ThemedPlay = withUnistyles(Play);
+const ThemedVolume = withUnistyles(Volume2);
 
 const styles = StyleSheet.create((theme) => ({
   root: {
@@ -80,6 +85,23 @@ const styles = StyleSheet.create((theme) => ({
     minWidth: 88,
     textAlign: "right",
   },
+  volumeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+  },
+  volumeSlider: {
+    flex: 1,
+    height: 24,
+    accentColor: theme.colors.primary,
+  } as unknown as Record<string, unknown>,
+  volumeValue: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.xs,
+    fontVariant: ["tabular-nums"],
+    minWidth: 36,
+    textAlign: "right",
+  },
 }));
 
 function formatClock(seconds: number): string {
@@ -110,13 +132,22 @@ function phaseLabel(phase: string): string {
   }
 }
 
+function stopAudioElement(audio: HTMLAudioElement | null): void {
+  if (!audio) {
+    return;
+  }
+  audio.pause();
+  audio.removeAttribute("src");
+  audio.load();
+  delete audio.dataset.segment;
+}
+
 export function ReadAloudDock() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const confirmRef = useRef<((chunkIds: string[]) => Promise<void>) | null>(null);
   const trackWidthRef = useRef(1);
   const scrubbingRef = useRef(false);
-  const tailHoldRef = useRef(false);
   const confirmedGroupsRef = useRef(new Set<string>());
+  const waitingForNextRef = useRef(false);
 
   const visible = useReadAloudSessionStore((state) => state.visible);
   const serverId = useReadAloudSessionStore((state) => state.serverId);
@@ -127,16 +158,24 @@ export function ReadAloudDock() {
   const segmentTotal = useReadAloudSessionStore((state) => state.segmentTotal);
   const gpuAllocatedMb = useReadAloudSessionStore((state) => state.gpuAllocatedMb);
   const segmentQueue = useReadAloudSessionStore((state) => state.segmentQueue);
-  const timelineWavUrl = useReadAloudSessionStore((state) => state.timelineWavUrl);
+  const activeSegmentIndex = useReadAloudSessionStore((state) => state.activeSegmentIndex);
   const currentTimeSec = useReadAloudSessionStore((state) => state.currentTimeSec);
   const durationSec = useReadAloudSessionStore((state) => state.durationSec);
   const isPlaying = useReadAloudSessionStore((state) => state.isPlaying);
   const setPlaybackState = useReadAloudSessionStore((state) => state.setPlaybackState);
+  const advanceAfterSegmentEnded = useReadAloudSessionStore(
+    (state) => state.advanceAfterSegmentEnded,
+  );
   const dismiss = useReadAloudSessionStore((state) => state.dismiss);
+  const volume = useReadAloudPreferencesStore((state) => state.playbackVolume);
+  const setPlaybackVolume = useReadAloudPreferencesStore((state) => state.setPlaybackVolume);
 
   const client = useSessionStore((state) =>
     serverId ? (state.sessions[serverId]?.client ?? null) : null,
   );
+
+  const activeSegment = segmentQueue[activeSegmentIndex] ?? null;
+  const activeWavUrl = activeSegment?.wavUrl ?? null;
 
   const confirmChunks = useCallback(
     async (chunkIds: string[]) => {
@@ -155,64 +194,72 @@ export function ReadAloudDock() {
   );
 
   useEffect(() => {
-    confirmRef.current = confirmChunks;
-  }, [confirmChunks]);
-
-  useEffect(() => {
     confirmedGroupsRef.current.clear();
-    tailHoldRef.current = false;
+    waitingForNextRef.current = false;
+    stopAudioElement(audioRef.current);
   }, [serverId]);
 
   useEffect(() => {
-    if (!client) {
+    const audio = audioRef.current;
+    if (!audio) {
       return;
     }
-    for (const segment of segmentQueue) {
-      if (confirmedGroupsRef.current.has(segment.groupId)) {
-        continue;
-      }
-      confirmedGroupsRef.current.add(segment.groupId);
-      void confirmChunks(segment.chunkIds);
-    }
-  }, [client, confirmChunks, segmentQueue]);
+    audio.volume = Math.min(1, Math.max(0, volume));
+  }, [volume]);
 
   useEffect(() => {
     const audio = audioRef.current;
-    if (!audio || !timelineWavUrl || audio.dataset.timeline === timelineWavUrl) {
+    if (!audio || !activeWavUrl) {
       return;
     }
-    const resumeAt = tailHoldRef.current
-      ? Number(audio.dataset.duration || audio.currentTime || 0)
-      : audio.currentTime || useReadAloudSessionStore.getState().currentTimeSec;
-    const shouldPlay = useReadAloudSessionStore.getState().isPlaying || tailHoldRef.current;
-    audio.dataset.timeline = timelineWavUrl;
+    if (audio.dataset.segment === activeWavUrl) {
+      return;
+    }
+
+    waitingForNextRef.current = false;
+    stopAudioElement(audio);
+    audio.dataset.segment = activeWavUrl;
+    audio.volume = Math.min(1, Math.max(0, volume));
+
     const onLoaded = () => {
-      const duration = Number.isFinite(audio.duration) ? audio.duration : resumeAt;
-      const maxTime = Math.max(0, duration - 0.05);
-      audio.currentTime = Math.min(Math.max(0, resumeAt), maxTime);
-      audio.dataset.duration = String(duration);
-      setPlaybackState({ currentTimeSec: audio.currentTime, durationSec: duration });
-      tailHoldRef.current = false;
-      if (shouldPlay) {
+      const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
+      audio.currentTime = 0;
+      const base = readAloudElapsedBeforeActiveSegment();
+      setPlaybackState({
+        currentTimeSec: base,
+        durationSec: Math.max(durationSec, base + duration),
+      });
+      if (useReadAloudSessionStore.getState().isPlaying) {
         void audio.play().catch((error: unknown) => {
           console.warn("[ReadAloudDock] Autoplay failed:", error);
         });
-        setPlaybackState({ isPlaying: true });
       }
     };
+
     audio.addEventListener("loadedmetadata", onLoaded, { once: true });
-    audio.src = timelineWavUrl;
-  }, [setPlaybackState, timelineWavUrl]);
+    audio.src = activeWavUrl;
+  }, [activeWavUrl, durationSec, setPlaybackState, volume]);
+
+  useEffect(() => {
+    if (!waitingForNextRef.current) {
+      return;
+    }
+    if (!activeSegment || activeSegmentIndex < 0) {
+      return;
+    }
+    if (activeSegmentIndex >= segmentQueue.length) {
+      return;
+    }
+    waitingForNextRef.current = false;
+    setPlaybackState({ isPlaying: true });
+  }, [activeSegment, activeSegmentIndex, segmentQueue.length, setPlaybackState]);
 
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio || !audio.src) {
       return;
     }
-    if (isPlaying && audio.paused) {
-      if (tailHoldRef.current) {
-        return;
-      }
+    if (isPlaying && audio.paused && !waitingForNextRef.current) {
       void audio.play().catch((error: unknown) => {
         console.warn("[ReadAloudDock] Autoplay failed:", error);
       });
@@ -242,54 +289,96 @@ export function ReadAloudDock() {
     if (!audio) {
       return;
     }
-    setPlaybackState({ currentTimeSec: audio.currentTime });
+    setPlaybackState({
+      currentTimeSec: readAloudElapsedBeforeActiveSegment() + audio.currentTime,
+    });
   }, [setPlaybackState]);
 
   const handleLoadedMetadata = useCallback(() => {
     const audio = audioRef.current;
-    if (!audio) {
+    if (!audio || !Number.isFinite(audio.duration)) {
       return;
     }
-    setPlaybackState({ durationSec: Math.max(durationSec, audio.duration || 0) });
-  }, [durationSec, setPlaybackState]);
-
-  const moreAudioPending = useCallback(() => {
-    const state = useReadAloudSessionStore.getState();
-    if (
-      state.phase === "started" ||
-      state.phase === "loading_worker" ||
-      state.phase === "worker_ready" ||
-      state.phase === "synthesizing"
-    ) {
-      return true;
-    }
-    return state.segmentTotal != null && state.segmentQueue.length < state.segmentTotal;
-  }, []);
+    const base = readAloudElapsedBeforeActiveSegment();
+    setPlaybackState({
+      durationSec: Math.max(useReadAloudSessionStore.getState().durationSec, base + audio.duration),
+    });
+  }, [setPlaybackState]);
 
   const handleEnded = useCallback(() => {
-    if (moreAudioPending()) {
-      tailHoldRef.current = true;
-      setPlaybackState({ isPlaying: true });
+    const state = useReadAloudSessionStore.getState();
+    const finished = state.segmentQueue[state.activeSegmentIndex];
+    if (finished && !confirmedGroupsRef.current.has(finished.groupId)) {
+      confirmedGroupsRef.current.add(finished.groupId);
+      void confirmChunks(finished.chunkIds);
+    }
+
+    const next = advanceAfterSegmentEnded();
+    if (next) {
       return;
     }
-    const audio = audioRef.current;
-    setPlaybackState({
-      isPlaying: false,
-      currentTimeSec: audio && Number.isFinite(audio.duration) ? audio.duration : durationSec,
-    });
-  }, [durationSec, moreAudioPending, setPlaybackState]);
+
+    const after = useReadAloudSessionStore.getState();
+    if (after.isPlaying && after.activeSegmentIndex >= after.segmentQueue.length) {
+      waitingForNextRef.current = true;
+      stopAudioElement(audioRef.current);
+      return;
+    }
+
+    stopAudioElement(audioRef.current);
+  }, [advanceAfterSegmentEnded, confirmChunks]);
 
   const seekTo = useCallback(
     (seconds: number) => {
       const audio = audioRef.current;
-      const limit = audio && Number.isFinite(audio.duration) ? audio.duration : durationSec;
+      const state = useReadAloudSessionStore.getState();
+      const limit = state.durationSec;
       const next = Math.min(Math.max(0, seconds), Math.max(0, limit));
+      let remaining = next;
+      let targetIndex = 0;
+      for (let index = 0; index < state.segmentQueue.length; index += 1) {
+        const segment = state.segmentQueue[index]!;
+        if (remaining <= segment.durationSec || index === state.segmentQueue.length - 1) {
+          targetIndex = index;
+          break;
+        }
+        remaining -= segment.durationSec;
+        targetIndex = index + 1;
+      }
+      const target = state.segmentQueue[targetIndex];
+      if (!target) {
+        setPlaybackState({ currentTimeSec: next });
+        return;
+      }
+      if (targetIndex !== state.activeSegmentIndex) {
+        setPlaybackState({ activeSegmentIndex: targetIndex, currentTimeSec: next });
+        // Segment effect loads the new URL; seek after metadata via dataset.
+        const pendingSeek = Math.min(Math.max(0, remaining), target.durationSec);
+        queueMicrotask(() => {
+          const element = audioRef.current;
+          if (!element) {
+            return;
+          }
+          const applySeek = () => {
+            element.currentTime = pendingSeek;
+            setPlaybackState({
+              currentTimeSec: readAloudElapsedBeforeActiveSegment() + element.currentTime,
+            });
+          };
+          if (element.dataset.segment === target.wavUrl && Number.isFinite(element.duration)) {
+            applySeek();
+            return;
+          }
+          element.addEventListener("loadedmetadata", applySeek, { once: true });
+        });
+        return;
+      }
       if (audio) {
-        audio.currentTime = next;
+        audio.currentTime = Math.min(Math.max(0, remaining), target.durationSec);
       }
       setPlaybackState({ currentTimeSec: next });
     },
-    [durationSec, setPlaybackState],
+    [setPlaybackState],
   );
 
   const seekFromLocation = useCallback(
@@ -306,7 +395,7 @@ export function ReadAloudDock() {
 
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
-    if (!audio) {
+    if (!audio || !audio.src) {
       setPlaybackState({ isPlaying: !isPlaying });
       return;
     }
@@ -320,19 +409,16 @@ export function ReadAloudDock() {
   }, [isPlaying, setPlaybackState]);
 
   const skipBack = useCallback(() => {
-    const audio = audioRef.current;
-    seekTo((audio?.currentTime ?? currentTimeSec) - SKIP_SECONDS);
+    seekTo(currentTimeSec - SKIP_SECONDS);
   }, [currentTimeSec, seekTo]);
 
   const skipForward = useCallback(() => {
-    const audio = audioRef.current;
-    seekTo((audio?.currentTime ?? currentTimeSec) + SKIP_SECONDS);
+    seekTo(currentTimeSec + SKIP_SECONDS);
   }, [currentTimeSec, seekTo]);
 
   const restart = useCallback(() => {
     seekTo(0);
     setPlaybackState({ isPlaying: true });
-    void audioRef.current?.play();
   }, [seekTo, setPlaybackState]);
 
   const handleTrackLayout = useCallback((event: LayoutChangeEvent) => {
@@ -369,6 +455,21 @@ export function ReadAloudDock() {
   const handleScrubEnd = useCallback(() => {
     scrubbingRef.current = false;
   }, []);
+
+  const handleVolumeChange = useCallback(
+    (event: { target: EventTarget | null }) => {
+      const target = event.target as HTMLInputElement | null;
+      if (!target) {
+        return;
+      }
+      const next = Number(target.value);
+      if (!Number.isFinite(next)) {
+        return;
+      }
+      setPlaybackVolume(Math.min(1, Math.max(0, next)));
+    },
+    [setPlaybackVolume],
+  );
 
   if (!visible) {
     return null;
@@ -421,7 +522,12 @@ export function ReadAloudDock() {
       )}
 
       <View style={styles.row}>
-        <Button variant="ghost" size="sm" accessibilityLabel="Skip back 15 seconds" onPress={skipBack}>
+        <Button
+          variant="ghost"
+          size="sm"
+          accessibilityLabel="Skip back 15 seconds"
+          onPress={skipBack}
+        >
           <ThemedSkipBack size={18} uniProps={foregroundIconColorMapping} />
         </Button>
         <Button variant="ghost" size="sm" accessibilityLabel="Restart" onPress={restart}>
@@ -452,7 +558,23 @@ export function ReadAloudDock() {
         </Text>
       </View>
 
-      {/* Web-only audio element for seekable playback */}
+      <View style={styles.volumeRow}>
+        <ThemedVolume size={16} uniProps={mutedIconColorMapping} />
+        {typeof document !== "undefined" ? (
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.01}
+            value={volume}
+            aria-label="Read aloud volume"
+            onChange={handleVolumeChange}
+            style={styles.volumeSlider as unknown as Record<string, string | number>}
+          />
+        ) : null}
+        <Text style={styles.volumeValue}>{Math.round(volume * 100)}%</Text>
+      </View>
+
       {typeof document !== "undefined" ? (
         <audio
           ref={audioRef}

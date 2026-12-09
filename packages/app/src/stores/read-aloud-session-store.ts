@@ -33,9 +33,9 @@ interface BufferedAudioChunk {
   id: string;
 }
 
-interface SegmentPlayback {
+export interface SegmentPlayback {
   groupId: string;
-  pcm: Uint8Array;
+  wavUrl: string;
   sampleRate: number;
   durationSec: number;
   chunkIds: string[];
@@ -52,7 +52,7 @@ interface ReadAloudSessionState {
   gpuAllocatedMb: number | null;
   managesPlayback: boolean;
   segmentQueue: SegmentPlayback[];
-  timelineWavUrl: string | null;
+  activeSegmentIndex: number;
   currentTimeSec: number;
   durationSec: number;
   isPlaying: boolean;
@@ -61,8 +61,14 @@ interface ReadAloudSessionState {
   endSession: () => void;
   applyProgress: (payload: ReadAloudProgressPayload) => void;
   ingestAudioOutput: (payload: AudioOutputPayload) => Promise<void>;
+  advanceAfterSegmentEnded: () => SegmentPlayback | null;
   setPlaybackState: (
-    patch: Partial<Pick<ReadAloudSessionState, "currentTimeSec" | "durationSec" | "isPlaying">>,
+    patch: Partial<
+      Pick<
+        ReadAloudSessionState,
+        "currentTimeSec" | "durationSec" | "isPlaying" | "activeSegmentIndex"
+      >
+    >,
   ) => void;
   dismiss: () => void;
 }
@@ -71,7 +77,9 @@ function decodeChunk(base64: string): Uint8Array {
   return Buffer.from(base64, "base64");
 }
 
-function buildSegmentFromChunks(chunks: BufferedAudioChunk[]): Omit<SegmentPlayback, "groupId"> {
+function buildSegmentFromChunks(
+  chunks: BufferedAudioChunk[],
+): Omit<SegmentPlayback, "groupId" | "wavUrl"> & { pcm: Uint8Array } {
   chunks.sort((left, right) => left.chunkIndex - right.chunkIndex);
   const format = chunks[0]?.format ?? "pcm";
   const sampleRate = parsePcmSampleRateFromFormat(format);
@@ -85,19 +93,20 @@ function buildSegmentFromChunks(chunks: BufferedAudioChunk[]): Omit<SegmentPlayb
   };
 }
 
-function releaseTimeline(url: string | null): void {
-  if (url) {
-    URL.revokeObjectURL(url);
+function releaseSegment(segment: SegmentPlayback | undefined): void {
+  if (segment?.wavUrl) {
+    URL.revokeObjectURL(segment.wavUrl);
   }
 }
 
-function buildTimeline(segments: SegmentPlayback[]): { timelineWavUrl: string; durationSec: number } {
-  const sampleRate = segments[0]?.sampleRate ?? 24_000;
-  const pcm = concatPcm16(segments.map((segment) => segment.pcm));
-  return {
-    timelineWavUrl: URL.createObjectURL(pcm16ToWavBlob(pcm, sampleRate)),
-    durationSec: pcm.length / 2 / sampleRate,
-  };
+function releaseQueue(segments: SegmentPlayback[]): void {
+  for (const segment of segments) {
+    releaseSegment(segment);
+  }
+}
+
+function totalDuration(segments: SegmentPlayback[]): number {
+  return segments.reduce((sum, segment) => sum + segment.durationSec, 0);
 }
 
 const audioBuffers = new Map<string, BufferedAudioChunk[]>();
@@ -113,14 +122,14 @@ export const useReadAloudSessionStore = create<ReadAloudSessionState>()((set, ge
   gpuAllocatedMb: null,
   managesPlayback: false,
   segmentQueue: [],
-  timelineWavUrl: null,
+  activeSegmentIndex: -1,
   currentTimeSec: 0,
   durationSec: 0,
   isPlaying: false,
   visible: false,
 
   beginSession(serverId, requestId) {
-    releaseTimeline(get().timelineWavUrl);
+    releaseQueue(get().segmentQueue);
     audioBuffers.clear();
     set({
       serverId,
@@ -133,7 +142,7 @@ export const useReadAloudSessionStore = create<ReadAloudSessionState>()((set, ge
       gpuAllocatedMb: null,
       managesPlayback: true,
       segmentQueue: [],
-      timelineWavUrl: null,
+      activeSegmentIndex: -1,
       currentTimeSec: 0,
       durationSec: 0,
       isPlaying: false,
@@ -167,6 +176,10 @@ export const useReadAloudSessionStore = create<ReadAloudSessionState>()((set, ge
     if (!get().managesPlayback || payload.isVoiceMode) {
       return;
     }
+    const sessionRequestId = get().requestId;
+    if (sessionRequestId && payload.requestId && payload.requestId !== sessionRequestId) {
+      return;
+    }
 
     const playbackGroupId = payload.groupId ?? payload.id;
     const chunkIndex = payload.chunkIndex ?? 0;
@@ -188,22 +201,67 @@ export const useReadAloudSessionStore = create<ReadAloudSessionState>()((set, ge
     }
 
     audioBuffers.delete(playbackGroupId);
-    const segment = {
+    const built = buildSegmentFromChunks(bufferedChunks);
+    const segment: SegmentPlayback = {
       groupId: playbackGroupId,
-      ...buildSegmentFromChunks(bufferedChunks),
+      wavUrl: URL.createObjectURL(pcm16ToWavBlob(built.pcm, built.sampleRate)),
+      sampleRate: built.sampleRate,
+      durationSec: built.durationSec,
+      chunkIds: built.chunkIds,
     };
 
     const before = get();
     const nextQueue = [...before.segmentQueue, segment];
-    releaseTimeline(before.timelineWavUrl);
-    const timeline = buildTimeline(nextQueue);
+    const waitingForNext = before.activeSegmentIndex >= before.segmentQueue.length;
+    const startNow = before.activeSegmentIndex < 0 || waitingForNext;
+    let nextActiveIndex = before.activeSegmentIndex;
+    if (startNow) {
+      nextActiveIndex = waitingForNext ? nextQueue.length - 1 : 0;
+    }
     set({
       segmentQueue: nextQueue,
-      timelineWavUrl: timeline.timelineWavUrl,
-      durationSec: timeline.durationSec,
+      durationSec: totalDuration(nextQueue),
+      activeSegmentIndex: nextActiveIndex,
       phase: "playing",
-      isPlaying: before.segmentQueue.length === 0 ? true : before.isPlaying,
+      isPlaying: startNow ? true : before.isPlaying,
     });
+  },
+
+  advanceAfterSegmentEnded() {
+    const state = get();
+    const nextIndex = state.activeSegmentIndex + 1;
+    if (nextIndex < state.segmentQueue.length) {
+      set({
+        activeSegmentIndex: nextIndex,
+        isPlaying: true,
+        phase: "playing",
+      });
+      return state.segmentQueue[nextIndex] ?? null;
+    }
+
+    const waitingForMore =
+      state.managesPlayback ||
+      state.phase === "started" ||
+      state.phase === "loading_worker" ||
+      state.phase === "worker_ready" ||
+      state.phase === "synthesizing" ||
+      (state.segmentTotal != null && state.segmentQueue.length < state.segmentTotal);
+
+    if (waitingForMore) {
+      set({
+        activeSegmentIndex: state.segmentQueue.length,
+        isPlaying: true,
+        phase: "playing",
+      });
+      return null;
+    }
+
+    set({
+      isPlaying: false,
+      currentTimeSec: state.durationSec,
+      phase: state.phase === "cancelled" ? "cancelled" : "complete",
+    });
+    return null;
   },
 
   setPlaybackState(patch) {
@@ -211,7 +269,7 @@ export const useReadAloudSessionStore = create<ReadAloudSessionState>()((set, ge
   },
 
   dismiss() {
-    releaseTimeline(get().timelineWavUrl);
+    releaseQueue(get().segmentQueue);
     audioBuffers.clear();
     set({
       serverId: null,
@@ -224,7 +282,7 @@ export const useReadAloudSessionStore = create<ReadAloudSessionState>()((set, ge
       gpuAllocatedMb: null,
       managesPlayback: false,
       segmentQueue: [],
-      timelineWavUrl: null,
+      activeSegmentIndex: -1,
       currentTimeSec: 0,
       durationSec: 0,
       isPlaying: false,
@@ -236,4 +294,14 @@ export const useReadAloudSessionStore = create<ReadAloudSessionState>()((set, ge
 export function readAloudPlaybackShouldManage(serverId: string): boolean {
   const state = useReadAloudSessionStore.getState();
   return state.managesPlayback && state.serverId === serverId;
+}
+
+export function readAloudElapsedBeforeActiveSegment(): number {
+  const state = useReadAloudSessionStore.getState();
+  if (state.activeSegmentIndex <= 0) {
+    return 0;
+  }
+  return state.segmentQueue
+    .slice(0, state.activeSegmentIndex)
+    .reduce((sum, segment) => sum + segment.durationSec, 0);
 }
