@@ -32,9 +32,8 @@ export interface InitializedChatterboxSpeech {
 export function initializeChatterboxSpeech(params: {
   env: NodeJS.ProcessEnv;
   logger: Logger;
-  moduleUrl: string;
 }): InitializedChatterboxSpeech {
-  const workerScript = resolveChatterboxWorkerScript(params.moduleUrl);
+  const workerScript = resolveChatterboxWorkerScript();
   let config: ReturnType<typeof resolveChatterboxSpeechConfig>;
   try {
     config = resolveChatterboxSpeechConfig(params.env, workerScript);

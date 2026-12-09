@@ -38,9 +38,20 @@ function resolvePythonExecutable(root: string, env: NodeJS.ProcessEnv): string {
   return path.join(root, ".venv", "bin", "python");
 }
 
-export function resolveChatterboxWorkerScript(currentUrl: string): string {
-  const dirnamePath = path.dirname(fileURLToPath(currentUrl));
-  return path.resolve(dirnamePath, "../../../../../scripts/chatterbox-tts-worker.py");
+/**
+ * Path a non-Node process can open. Electron serves the daemon from app.asar, which Python
+ * cannot read. electron-builder mirrors unpacked files at app.asar.unpacked.
+ */
+export function workerScriptForExternalProcess(scriptPath: string): string {
+  return scriptPath.replace(/\.asar(?=[/\\]|$)/, ".asar.unpacked");
+}
+
+export function resolveChatterboxWorkerScript(): string {
+  // This module is src/.../chatterbox/config.ts in dev and dist/server/.../chatterbox/config.js
+  // when built. Five levels up is packages/server or dist, where the worker script lives.
+  const dirnamePath = path.dirname(fileURLToPath(import.meta.url));
+  const scriptPath = path.resolve(dirnamePath, "../../../../../scripts/chatterbox-tts-worker.py");
+  return workerScriptForExternalProcess(scriptPath);
 }
 
 export function resolveChatterboxSpeechConfig(

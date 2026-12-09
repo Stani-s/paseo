@@ -549,7 +549,6 @@ export function createSpeechService(
     const nextChatterboxSpeech = initializeChatterboxSpeech({
       env: process.env,
       logger,
-      moduleUrl: import.meta.url,
     });
 
     const previousLocalCleanup = localCleanup;
@@ -767,7 +766,7 @@ export function createSpeechService(
     }));
     const chatterboxConfig = resolveChatterboxSpeechConfig(
       process.env,
-      resolveChatterboxWorkerScript(import.meta.url),
+      resolveChatterboxWorkerScript(),
     );
     if (chatterboxConfig) {
       models.push({

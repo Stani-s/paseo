@@ -27,6 +27,8 @@ files:
 asarUnpack:
   - dist/daemon/node-entrypoint-runner.js
   - node_modules/@getpaseo/server/dist/server/terminal/shell-integration/**/*
+  # Python cannot read app.asar. The worker path is rewritten to app.asar.unpacked.
+  - node_modules/@getpaseo/server/dist/scripts/chatterbox-tts-worker.py
 extraResources:
   # Preserve physical compiler inputs, including .d.ts files omitted from packaged node_modules.
   - from: ../server/dist/server/builtin-plugins
